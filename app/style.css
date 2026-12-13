@@ -462,6 +462,8 @@ button.small.primary { padding: 4px 12px; }
 /* layout menus are filled on first use: keep their width fixed so nothing jumps */
 .ln .cuts select.cut-lay { width: 112px; }
 .ln .tools select.lay { width: 112px; }
+.ln .tools select.lfont { width: 112px; }
+.ln .tools select.lfont.is-forced { border-color: var(--amber); }
 
 /* files dragged over the window */
 .drop-hint { position: fixed; inset: 0; z-index: 90; display: flex; align-items: center; justify-content: center; background: rgba(8,8,10,0.72); pointer-events: none; }

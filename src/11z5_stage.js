@@ -277,7 +277,7 @@ function stageOf(plan) {
 }
 function compose(plan, sh) {
   if (sh.comp && sh.compGen === gen) return sh.comp;
-  const c = sh.cut, st = plan.style, P = st.stage || {}, W = plan.W, H = plan.H, U = Math.min(W, H);
+  const c = sh.cut, st = J.styleWithFont(plan.style, c.font), P = st.stage || {}, W = plan.W, H = plan.H, U = Math.min(W, H);
   const v = Object.assign({ side: -1, r: 0.5, enter: null, sub: null, seed: c.seed | 0 }, (c.params && c.params.st) || {});
   const rng = J.rng(J.h(c.seed | 0, 31, 7));
   const text = strip(c.text);
@@ -442,7 +442,7 @@ const T = (env, o) => J.drawItem(env, o);
 const BIGN = 1e5;
 function base(plan, sh) {
   if (sh.kx && sh.kxGen === gen) return sh.kx;
-  const c = sh.cut, st = plan.style, W = plan.W, H = plan.H, text = strip(c.text);
+  const c = sh.cut, st = J.styleWithFont(plan.style, c.font), W = plan.W, H = plan.H, text = strip(c.text);
   const merge = n => { const u = K.unitsOf(c, Math.max(1, n)).map(strip).filter(Boolean); return u.length ? u : [text]; };
   sh.kx = { c, plan, W, H, U: Math.min(W, H), port: H > W * 1.08, text, merge, jp: isJP(text), seed: c.seed | 0, d: {},
     fd: J.fontsOf(st, ['display'])[0], fb: J.fontsOf(st, ['body'])[0], ons: n => K.onsets({ cut: c, plan }, n) };
@@ -809,6 +809,7 @@ function direct(plan) {
       if (!cand.length) cand = [['stMono', 1]];
       c.layout = rng.wpick(cand);
       c.params = Object.assign({ font: J.fontsOf(st, ['display'])[0], body: J.fontsOf(st, ['body'])[0] }, { st: Object.assign({ side: rng.pick([-1, -1, 1]), r: +rng().toFixed(3) }, (c.params && c.params.st) || {}) });
+      if (c.font) J.setCutFont(c, c.font);   // 行ごとの書体
     }
     prevKind = c.layout;
     if (PAGE.has(c.layout)) { pages++; run++; } else run = 0;
