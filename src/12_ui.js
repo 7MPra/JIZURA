@@ -645,7 +645,7 @@ function tlHandleAt(ev) {
    pin: also fix every other line where it is now (dragging on the timeline: moving one boundary never shifts the rest).
    Returns how many other lines were pushed. */
 const LINE_GAP = 0.2;
-function placeLineTime(i, t, pin) {
+function placeLineTime(i, t, pin, follow) {
   const L = S.plan.lines, T = S.project.timing;
   if (!T.lineTimes) T.lineTimes = {};
   // with a song loaded a line must start inside it; without one the lyrics set the length, so there is no end to hit
@@ -654,6 +654,8 @@ function placeLineTime(i, t, pin) {
   if (pin) L.forEach(ln => { if (fixedAt(ln.index) == null) lt[ln.index] = +ln.start.toFixed(3); });
   // room for the lines before / after it at the minimum spacing
   t = Math.max(i * LINE_GAP * 0.25, Math.min(t, D - (L.length - i) * LINE_GAP * 0.25));
+  // follow (Alt): every later line moves by the same amount, earlier or later, and keeps its spacing
+  if (follow && L[i]) { const d = t - L[i].start; for (let j = i + 1; j < L.length; j++) lt[j] = +Math.max(0, L[j].start + d).toFixed(3); }
   lt[i] = +t.toFixed(3);
   let pushed = 0, prev = t;
   for (let j = i + 1; j < L.length; j++) {                // later fixed lines it ran into
@@ -673,7 +675,7 @@ function tlDragTo(i, ev) {
     let bt = null, bd = 0.12; for (const b of S.plan.beats) { const d = Math.abs(b - t); if (d < bd) { bd = d; bt = b; } if (b > t + 0.2) break; }
     if (bt != null) t = bt;
   }
-  placeLineTime(i, +t.toFixed(3), true);
+  placeLineTime(i, +t.toFixed(3), true, ev.altKey);
   replan(); seek(S.plan.lines[i] ? S.plan.lines[i].start + 0.001 : t);
 }
 
@@ -915,6 +917,7 @@ function renderLines() {
     const fill = () => { if (sel.dataset.full) return; const cur = sel.value; sel.innerHTML = layoutOpts; sel.value = cur; sel.dataset.full = '1'; };
     for (const ev of ['pointerdown', 'mousedown', 'focus', 'keydown', 'touchstart']) sel.addEventListener(ev, fill, { capture: true, passive: true });
   };
+  const fontOpts = fontSelectOptions('').replace('スタイルの既定', '書体 自動');   // 行ごとの書体 (built once: the same menu on every line)
   const cutOpts = '<option value="">カット 自動</option>' + [1, 2, 3, 4, 5, 6].map(n => `<option value="${n}">カット ${n}</option>`).join('');
   S.plan.lines.forEach((ln, i) => {
     const o = ov[i] || {};
@@ -929,6 +932,7 @@ function renderLines() {
         <button class="icon ghost edit" title="この行の歌詞を直す" aria-label="${i + 1}行目の歌詞を直す">${ICON.pen}</button>
         ${ln.interlude ? '' : `<select class="ncut" aria-label="${i + 1}行目のカット数">${cutOpts}</select>`}
         ${ln.interlude ? '' : `<select class="lay pro-only" aria-label="レイアウト指定"></select>`}
+        ${ln.interlude ? '' : `<select class="lfont pro-only" aria-label="${i + 1}行目の書体" title="この行の書体">${fontOpts}</select>`}
         <button class="icon ghost tapfrom" title="この行からタップで同期し直す" aria-label="${i + 1}行目からタップ">${ICON.tap}</button>
         <button class="icon ghost rng" title="書き出す範囲にする（Shift+クリックで範囲を広げる）" aria-pressed="${R && i >= R.from && i <= R.to ? 'true' : 'false'}" aria-label="${i + 1}行目を書き出す範囲に">${ICON.range}</button>
         ${ln.interlude ? '' : `<button class="icon ghost dice" title="この行を再抽選（再生位置の行は D キー）">${ICON.dice}</button>`}
@@ -937,7 +941,11 @@ function renderLines() {
     const q = sel => li.querySelector(sel);
     if (q('.lay')) lazyLay(q('.lay'), o.layout || '');
     if (q('.ncut')) q('.ncut').value = o.cuts ? String(o.cuts) : '';
+    if (q('.lfont')) { q('.lfont').value = o.font && J.FONTS[o.font] ? o.font : ''; if (q('.lfont').value) q('.lfont').classList.add('is-forced'); }
+    let follow = false;   // Alt+Enter: the later lines move with this one
+    q('.time').addEventListener('keydown', e => { if (e.key === 'Enter' && e.altKey) { e.preventDefault(); follow = true; e.target.blur(); follow = false; } });   // blur fires change synchronously
     q('.time').addEventListener('change', e => {
+      const fol = follow; follow = false;
       const raw = String(e.target.value || '').trim();
       // empty: back to automatic. Unreadable: say so and keep the time it had — an unreadable entry ("3.22.44" in a
       // seconds-only box) used to clear the hand-set time, and the line fell back before the interlude
@@ -945,8 +953,9 @@ function renderLines() {
       pushEdit();
       if (!S.project.timing.lineTimes) S.project.timing.lineTimes = {};
       if (raw) {
-        const pushed = placeLineTime(i, Math.max(0, J.parseTime(raw)), false);
-        if (pushed) toast(`順番を保つため、前後の${pushed}行の開始時刻も動かしました`);
+        const pushed = placeLineTime(i, Math.max(0, J.parseTime(raw)), false, fol);
+        if (fol) toast(`この行から後ろの${S.plan.lines.length - i - 1}行も同じだけ動かしました`);
+        else if (pushed) toast(`順番を保つため、前後の${pushed}行の開始時刻も動かしました`);
       } else delete S.project.timing.lineTimes[i];
       replan();
     });
@@ -954,6 +963,7 @@ function renderLines() {
     q('.txt').addEventListener('dblclick', () => editLine(li, ln));
     q('.edit').addEventListener('click', () => editLine(li, ln));
     if (q('.lay')) q('.lay').addEventListener('change', e => { remember(); setOv(i, { layout: e.target.value || undefined }); replan(); commit(); });
+    if (q('.lfont')) q('.lfont').addEventListener('change', e => { remember(); setOv(i, { font: e.target.value || undefined }); replan(); commit(); seek(ln.start + 0.001); });
     if (q('.ncut')) q('.ncut').addEventListener('change', e => { remember(); setOv(i, { cuts: +e.target.value || undefined, single: undefined }); replan(); commit(); seek(ln.start + 0.001); });
     q('.tapfrom').addEventListener('click', () => startTap(i));
     q('.rng').addEventListener('click', e => setExportRange(i, e.shiftKey));
@@ -1279,6 +1289,15 @@ function fontSelectOptions(sel) {
 }
 function renderFontRoles() {
   const box = $('fontRoles'); box.innerHTML = '';
+  // すべて: one face for every role at once (shows it when the three already agree)
+  const F = S.project.fonts, same = F.display && F.display === F.serif && F.display === F.body ? F.display : '';
+  const all = document.createElement('div'); all.className = 'font-row';
+  all.innerHTML = `<span class="muted">すべて</span><select aria-label="すべての文字のフォント">${fontSelectOptions(same)}</select>`;
+  all.querySelector('select').addEventListener('change', e => {
+    for (const role of ['display', 'serif', 'body']) { if (e.target.value) F[role] = e.target.value; else delete F[role]; }
+    fontKey = ''; renderFontRoles(); replan();
+  });
+  box.appendChild(all);
   [['display', '見出し'], ['serif', '明朝枠'], ['body', '小さな文字']].forEach(([role, label]) => {
     const row = document.createElement('div'); row.className = 'font-row';
     row.innerHTML = `<span class="muted">${label}</span><select aria-label="${label}のフォント">${fontSelectOptions(S.project.fonts[role])}</select>`;
@@ -1977,7 +1996,7 @@ function bind() {
     drag = true; timelineSeek(e);
   });
   tl.addEventListener('pointermove', e => {
-    if (TL.drag >= 0) { const ev = { clientX: e.clientX, clientY: e.clientY, shiftKey: e.shiftKey }; cancelAnimationFrame(raf); raf = requestAnimationFrame(() => tlDragTo(TL.drag, ev)); return; }
+    if (TL.drag >= 0) { const ev = { clientX: e.clientX, clientY: e.clientY, shiftKey: e.shiftKey, altKey: e.altKey }; cancelAnimationFrame(raf); raf = requestAnimationFrame(() => tlDragTo(TL.drag, ev)); return; }
     if (drag) { timelineSeek(e); return; }
     const hv = tlHandleAt(e); if (hv !== TL.hover) { TL.hover = hv; tl.style.cursor = hv >= 0 ? 'ew-resize' : 'pointer'; drawTimeline(); }
   });

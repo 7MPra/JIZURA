@@ -470,7 +470,7 @@ J.plan = (project, audio) => {
     let nC = Math.round(D / L);
     const maxC = chunks.length + (chunks.length >= 2 && D > 2.0 ? 1 : 0);
     nC = J.clamp(nC, 1, Math.max(1, maxC));
-    const ovAny = Object.keys(ov).some(k2 => !['lock', 'lockedSeed', 'seed', 'cutTech', 'cutLayouts', 'cutQuiet', 'cutTime'].includes(k2));
+    const ovAny = Object.keys(ov).some(k2 => !['lock', 'lockedSeed', 'seed', 'cutTech', 'cutLayouts', 'cutQuiet', 'cutTime', 'font'].includes(k2));
     const kime = !!(U && U.kime.has(li) && !ov.cuts);
     if (ov.single || kime) nC = 1;
     // a style whose layouts time the words themselves (one word per beat) keeps a whole line in one cut this often
@@ -667,6 +667,7 @@ J.plan = (project, audio) => {
       if (UU) UU.remember(li, k, txt, cut);
       if (ovAny || lockSpecs || Object.keys(tech).length) cut.manual = true;          // set by hand: 落ち着いた演出 (src/11y_calm.js) leaves it alone
       if (zones) splitCut(cut, halves, zones, st, dur, LS);
+      if (ov.font) { J.setCutFont(cut, ov.font); J.setCutFont(cut.companion, ov.font); }   // 行ごとの書体: after the draw, so the other picks stay as they were
       // 文字整列: effects don't pile up — one decoration, no text treatment on top of it
       if (plan.typeset) { cut.decor = cut.decor.slice(0, 1); if (cut.decor.length && cut.treat !== 'none') { cut.treat = 'none'; cut.treatP = {}; } }
       plan.cuts.push(cut);

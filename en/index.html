@@ -485,6 +485,8 @@ button.small.primary { padding: 4px 12px; }
 /* layout menus are filled on first use: keep their width fixed so nothing jumps */
 .ln .cuts select.cut-lay { width: 112px; }
 .ln .tools select.lay { width: 112px; }
+.ln .tools select.lfont { width: 112px; }
+.ln .tools select.lfont.is-forced { border-color: var(--amber); }
 
 /* files dragged over the window */
 .drop-hint { position: fixed; inset: 0; z-index: 90; display: flex; align-items: center; justify-content: center; background: rgba(8,8,10,0.72); pointer-events: none; }
@@ -1265,6 +1267,7 @@ J.fontsOfPlan = (plan) => {
   const set = new Set(['mono']);
   if (!plan) return [...set];
   for (const r of Object.values(plan.style.fonts || {})) for (const k of r) set.add(k);
+  for (const c of plan.cuts || []) if (c.font && J.FONTS[c.font]) set.add(c.font);   // 行ごとの書体
   for (const c of plan.cuts || []) for (const v of Object.values(c.params || {})) {
     if (typeof v === 'string' && J.FONTS[v]) set.add(v);
     else if (Array.isArray(v)) v.forEach(x => { if (typeof x === 'string' && J.FONTS[x]) set.add(x); });
@@ -2289,6 +2292,22 @@ function keyStyle(st) {
   st.texture = { grain: 0, paper: 0, scan: 0 };
   st.key = true;
 }
+/* 行ごとの書体: the style with every lyric role set to one face (mono stays for the HUD), cached so the renderer can ask each frame */
+const withFont = new WeakMap();
+J.styleWithFont = (st, key) => {
+  if (!st || !key || !J.FONTS[key]) return st;
+  let m = withFont.get(st); if (!m) withFont.set(st, m = new Map());
+  if (!m.has(key)) m.set(key, Object.assign({}, st, { fonts: Object.assign({}, st.fonts, { display: [key], serif: [key], body: [key] }) }));
+  return m.get(key);
+};
+/* …and the faces a cut's layout already picked (params like font / fontB / fb / tileFont) become that face too */
+const FONT_PARAM = /font|^\w?f\w?$|^(body|small|big)$/i;
+J.setCutFont = (cut, key) => {
+  if (!cut || !key || !J.FONTS[key]) return;
+  cut.font = key;
+  const P = cut.params || {}, to = v => (typeof v === 'string' && v !== 'mono' && J.FONTS[v] ? key : v);
+  for (const [k, v] of Object.entries(P)) if (FONT_PARAM.test(k)) P[k] = Array.isArray(v) ? v.map(to) : to(v);
+};
 function pickDefined(o, keys) { const r = {}; for (const k of keys) if (o[k]) r[k] = o[k]; return r; }
 })();
 
@@ -4217,7 +4236,7 @@ J.plan = (project, audio) => {
     let nC = Math.round(D / L);
     const maxC = chunks.length + (chunks.length >= 2 && D > 2.0 ? 1 : 0);
     nC = J.clamp(nC, 1, Math.max(1, maxC));
-    const ovAny = Object.keys(ov).some(k2 => !['lock', 'lockedSeed', 'seed', 'cutTech', 'cutLayouts', 'cutQuiet', 'cutTime'].includes(k2));
+    const ovAny = Object.keys(ov).some(k2 => !['lock', 'lockedSeed', 'seed', 'cutTech', 'cutLayouts', 'cutQuiet', 'cutTime', 'font'].includes(k2));
     const kime = !!(U && U.kime.has(li) && !ov.cuts);
     if (ov.single || kime) nC = 1;
     // a style whose layouts time the words themselves (one word per beat) keeps a whole line in one cut this often
@@ -4414,6 +4433,7 @@ J.plan = (project, audio) => {
       if (UU) UU.remember(li, k, txt, cut);
       if (ovAny || lockSpecs || Object.keys(tech).length) cut.manual = true;          // set by hand: 落ち着いた演出 (src/11y_calm.js) leaves it alone
       if (zones) splitCut(cut, halves, zones, st, dur, LS);
+      if (ov.font) { J.setCutFont(cut, ov.font); J.setCutFont(cut.companion, ov.font); }   // 行ごとの書体: after the draw, so the other picks stay as they were
       // 文字整列: effects don't pile up — one decoration, no text treatment on top of it
       if (plan.typeset) { cut.decor = cut.decor.slice(0, 1); if (cut.decor.length && cut.treat !== 'none') { cut.treat = 'none'; cut.treatP = {}; } }
       plan.cuts.push(cut);
@@ -5403,7 +5423,7 @@ class Renderer {
   }
   makeEnv(ctx, plan, cut, sc, o) {
     const W = o.zone ? o.zone.w : plan.W, H = o.zone ? o.zone.h : plan.H;   // 中央を空ける: a cut lives in its side band
-    const env = Object.assign({ ctx, W, H, sc, st: plan.style, fx: plan.fx, fps: plan.fps, cut, plan }, o);
+    const env = Object.assign({ ctx, W, H, sc, st: cut && cut.font ? J.styleWithFont(plan.style, cut.font) : plan.style, fx: plan.fx, fps: plan.fps, cut, plan }, o);
     if (cut) {
       env.pIn = J.clamp(o.lt / Math.max(0.01, cut.inDur));
       env.pOut = cut.outDur > 0 ? J.clamp((o.lt - (cut.dur - cut.outDur)) / cut.outDur) : 0;
@@ -60347,7 +60367,7 @@ function stageOf(plan) {
 }
 function compose(plan, sh) {
   if (sh.comp && sh.compGen === gen) return sh.comp;
-  const c = sh.cut, st = plan.style, P = st.stage || {}, W = plan.W, H = plan.H, U = Math.min(W, H);
+  const c = sh.cut, st = J.styleWithFont(plan.style, c.font), P = st.stage || {}, W = plan.W, H = plan.H, U = Math.min(W, H);
   const v = Object.assign({ side: -1, r: 0.5, enter: null, sub: null, seed: c.seed | 0 }, (c.params && c.params.st) || {});
   const rng = J.rng(J.h(c.seed | 0, 31, 7));
   const text = strip(c.text);
@@ -60512,7 +60532,7 @@ const T = (env, o) => J.drawItem(env, o);
 const BIGN = 1e5;
 function base(plan, sh) {
   if (sh.kx && sh.kxGen === gen) return sh.kx;
-  const c = sh.cut, st = plan.style, W = plan.W, H = plan.H, text = strip(c.text);
+  const c = sh.cut, st = J.styleWithFont(plan.style, c.font), W = plan.W, H = plan.H, text = strip(c.text);
   const merge = n => { const u = K.unitsOf(c, Math.max(1, n)).map(strip).filter(Boolean); return u.length ? u : [text]; };
   sh.kx = { c, plan, W, H, U: Math.min(W, H), port: H > W * 1.08, text, merge, jp: isJP(text), seed: c.seed | 0, d: {},
     fd: J.fontsOf(st, ['display'])[0], fb: J.fontsOf(st, ['body'])[0], ons: n => K.onsets({ cut: c, plan }, n) };
@@ -60879,6 +60899,7 @@ function direct(plan) {
       if (!cand.length) cand = [['stMono', 1]];
       c.layout = rng.wpick(cand);
       c.params = Object.assign({ font: J.fontsOf(st, ['display'])[0], body: J.fontsOf(st, ['body'])[0] }, { st: Object.assign({ side: rng.pick([-1, -1, 1]), r: +rng().toFixed(3) }, (c.params && c.params.st) || {}) });
+      if (c.font) J.setCutFont(c, c.font);   // 行ごとの書体
     }
     prevKind = c.layout;
     if (PAGE.has(c.layout)) { pages++; run++; } else run = 0;
@@ -62209,7 +62230,7 @@ function tlHandleAt(ev) {
    pin: also fix every other line where it is now (dragging on the timeline: moving one boundary never shifts the rest).
    Returns how many other lines were pushed. */
 const LINE_GAP = 0.2;
-function placeLineTime(i, t, pin) {
+function placeLineTime(i, t, pin, follow) {
   const L = S.plan.lines, T = S.project.timing;
   if (!T.lineTimes) T.lineTimes = {};
   // with a song loaded a line must start inside it; without one the lyrics set the length, so there is no end to hit
@@ -62218,6 +62239,8 @@ function placeLineTime(i, t, pin) {
   if (pin) L.forEach(ln => { if (fixedAt(ln.index) == null) lt[ln.index] = +ln.start.toFixed(3); });
   // room for the lines before / after it at the minimum spacing
   t = Math.max(i * LINE_GAP * 0.25, Math.min(t, D - (L.length - i) * LINE_GAP * 0.25));
+  // follow (Alt): every later line moves by the same amount, earlier or later, and keeps its spacing
+  if (follow && L[i]) { const d = t - L[i].start; for (let j = i + 1; j < L.length; j++) lt[j] = +Math.max(0, L[j].start + d).toFixed(3); }
   lt[i] = +t.toFixed(3);
   let pushed = 0, prev = t;
   for (let j = i + 1; j < L.length; j++) {                // later fixed lines it ran into
@@ -62237,7 +62260,7 @@ function tlDragTo(i, ev) {
     let bt = null, bd = 0.12; for (const b of S.plan.beats) { const d = Math.abs(b - t); if (d < bd) { bd = d; bt = b; } if (b > t + 0.2) break; }
     if (bt != null) t = bt;
   }
-  placeLineTime(i, +t.toFixed(3), true);
+  placeLineTime(i, +t.toFixed(3), true, ev.altKey);
   replan(); seek(S.plan.lines[i] ? S.plan.lines[i].start + 0.001 : t);
 }
 
@@ -62479,6 +62502,7 @@ function renderLines() {
     const fill = () => { if (sel.dataset.full) return; const cur = sel.value; sel.innerHTML = layoutOpts; sel.value = cur; sel.dataset.full = '1'; };
     for (const ev of ['pointerdown', 'mousedown', 'focus', 'keydown', 'touchstart']) sel.addEventListener(ev, fill, { capture: true, passive: true });
   };
+  const fontOpts = fontSelectOptions('').replace('Style default', 'Font: auto');   // line ごとの書体 (built once: the same menu on every line)
   const cutOpts = '<option value="">Cuts: auto</option>' + [1, 2, 3, 4, 5, 6].map(n => `<option value="${n}">Cuts: ${n}</option>`).join('');
   S.plan.lines.forEach((ln, i) => {
     const o = ov[i] || {};
@@ -62493,6 +62517,7 @@ function renderLines() {
         <button class="icon ghost edit" title="Edit this line’s lyrics" aria-label="Edit the lyrics of line ${i + 1}">${ICON.pen}</button>
         ${ln.interlude ? '' : `<select class="ncut" aria-label="Number of cuts in line ${i + 1}">${cutOpts}</select>`}
         ${ln.interlude ? '' : `<select class="lay pro-only" aria-label="Choose layout"></select>`}
+        ${ln.interlude ? '' : `<select class="lfont pro-only" aria-label="Font of line ${i + 1}" title="Font of this line">${fontOpts}</select>`}
         <button class="icon ghost tapfrom" title="Tap sync again from this line" aria-label="Tap sync from line ${i + 1}">${ICON.tap}</button>
         <button class="icon ghost rng" title="Set as the export range (Shift+click extends it)" aria-pressed="${R && i >= R.from && i <= R.to ? 'true' : 'false'}" aria-label="Export line ${i + 1}">${ICON.range}</button>
         ${ln.interlude ? '' : `<button class="icon ghost dice" title="Reroll this line (D for the line at the playhead)">${ICON.dice}</button>`}
@@ -62501,7 +62526,11 @@ function renderLines() {
     const q = sel => li.querySelector(sel);
     if (q('.lay')) lazyLay(q('.lay'), o.layout || '');
     if (q('.ncut')) q('.ncut').value = o.cuts ? String(o.cuts) : '';
+    if (q('.lfont')) { q('.lfont').value = o.font && J.FONTS[o.font] ? o.font : ''; if (q('.lfont').value) q('.lfont').classList.add('is-forced'); }
+    let follow = false;   // Alt+Enter: the later lines move with this one
+    q('.time').addEventListener('keydown', e => { if (e.key === 'Enter' && e.altKey) { e.preventDefault(); follow = true; e.target.blur(); follow = false; } });   // blur fires change synchronously
     q('.time').addEventListener('change', e => {
+      const fol = follow; follow = false;
       const raw = String(e.target.value || '').trim();
       // empty: back to automatic. Unreadable: say so and keep the time it had — an unreadable entry ("3.22.44" in a
       // seconds-only box) used to clear the hand-set time, and the line fell back before the interlude
@@ -62509,8 +62538,9 @@ function renderLines() {
       pushEdit();
       if (!S.project.timing.lineTimes) S.project.timing.lineTimes = {};
       if (raw) {
-        const pushed = placeLineTime(i, Math.max(0, J.parseTime(raw)), false);
-        if (pushed) toast(`To keep the order, ${pushed} neighbouring line(s) were moved too`);
+        const pushed = placeLineTime(i, Math.max(0, J.parseTime(raw)), false, fol);
+        if (fol) toast(`Moved the ${S.plan.lines.length - i - 1} line(s) after this one by the same amount`);
+        else if (pushed) toast(`To keep the order, ${pushed} neighbouring line(s) were moved too`);
       } else delete S.project.timing.lineTimes[i];
       replan();
     });
@@ -62518,6 +62548,7 @@ function renderLines() {
     q('.txt').addEventListener('dblclick', () => editLine(li, ln));
     q('.edit').addEventListener('click', () => editLine(li, ln));
     if (q('.lay')) q('.lay').addEventListener('change', e => { remember(); setOv(i, { layout: e.target.value || undefined }); replan(); commit(); });
+    if (q('.lfont')) q('.lfont').addEventListener('change', e => { remember(); setOv(i, { font: e.target.value || undefined }); replan(); commit(); seek(ln.start + 0.001); });
     if (q('.ncut')) q('.ncut').addEventListener('change', e => { remember(); setOv(i, { cuts: +e.target.value || undefined, single: undefined }); replan(); commit(); seek(ln.start + 0.001); });
     q('.tapfrom').addEventListener('click', () => startTap(i));
     q('.rng').addEventListener('click', e => setExportRange(i, e.shiftKey));
@@ -62843,6 +62874,15 @@ function fontSelectOptions(sel) {
 }
 function renderFontRoles() {
   const box = $('fontRoles'); box.innerHTML = '';
+  // すべて: one face for every role at once (shows it when the three already agree)
+  const F = S.project.fonts, same = F.display && F.display === F.serif && F.display === F.body ? F.display : '';
+  const all = document.createElement('div'); all.className = 'font-row';
+  all.innerHTML = `<span class="muted">All</span><select aria-label="Font for all text">${fontSelectOptions(same)}</select>`;
+  all.querySelector('select').addEventListener('change', e => {
+    for (const role of ['display', 'serif', 'body']) { if (e.target.value) F[role] = e.target.value; else delete F[role]; }
+    fontKey = ''; renderFontRoles(); replan();
+  });
+  box.appendChild(all);
   [['display', 'Display'], ['serif', 'Serif frame'], ['body', 'Small text']].forEach(([role, label]) => {
     const row = document.createElement('div'); row.className = 'font-row';
     row.innerHTML = `<span class="muted">${label}</span><select aria-label="${label} font">${fontSelectOptions(S.project.fonts[role])}</select>`;
@@ -63541,7 +63581,7 @@ function bind() {
     drag = true; timelineSeek(e);
   });
   tl.addEventListener('pointermove', e => {
-    if (TL.drag >= 0) { const ev = { clientX: e.clientX, clientY: e.clientY, shiftKey: e.shiftKey }; cancelAnimationFrame(raf); raf = requestAnimationFrame(() => tlDragTo(TL.drag, ev)); return; }
+    if (TL.drag >= 0) { const ev = { clientX: e.clientX, clientY: e.clientY, shiftKey: e.shiftKey, altKey: e.altKey }; cancelAnimationFrame(raf); raf = requestAnimationFrame(() => tlDragTo(TL.drag, ev)); return; }
     if (drag) { timelineSeek(e); return; }
     const hv = tlHandleAt(e); if (hv !== TL.hover) { TL.hover = hv; tl.style.cursor = hv >= 0 ? 'ew-resize' : 'pointer'; drawTimeline(); }
   });

@@ -196,5 +196,21 @@ function keyStyle(st) {
   st.texture = { grain: 0, paper: 0, scan: 0 };
   st.key = true;
 }
+/* 行ごとの書体: the style with every lyric role set to one face (mono stays for the HUD), cached so the renderer can ask each frame */
+const withFont = new WeakMap();
+J.styleWithFont = (st, key) => {
+  if (!st || !key || !J.FONTS[key]) return st;
+  let m = withFont.get(st); if (!m) withFont.set(st, m = new Map());
+  if (!m.has(key)) m.set(key, Object.assign({}, st, { fonts: Object.assign({}, st.fonts, { display: [key], serif: [key], body: [key] }) }));
+  return m.get(key);
+};
+/* …and the faces a cut's layout already picked (params like font / fontB / fb / tileFont) become that face too */
+const FONT_PARAM = /font|^\w?f\w?$|^(body|small|big)$/i;
+J.setCutFont = (cut, key) => {
+  if (!cut || !key || !J.FONTS[key]) return;
+  cut.font = key;
+  const P = cut.params || {}, to = v => (typeof v === 'string' && v !== 'mono' && J.FONTS[v] ? key : v);
+  for (const [k, v] of Object.entries(P)) if (FONT_PARAM.test(k)) P[k] = Array.isArray(v) ? v.map(to) : to(v);
+};
 function pickDefined(o, keys) { const r = {}; for (const k of keys) if (o[k]) r[k] = o[k]; return r; }
 })();
